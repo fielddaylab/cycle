@@ -75,9 +75,14 @@ var Game = function(init)
     scenes[cur_scene].ready();
   }
 
-  self.log_level_begin = function(log_data) {
-    log_data.event_data_complex = JSON.stringify(log_data.event_data_complex);
-    scenes[4].mySlog.log(log_data);
+  // OGD 1.0: the BEGIN event originates in configScene (the player commits a
+  // game setup) but is logged through the gameplay scene's logger, which owns
+  // the app id. Kept as an indirection so configScene is unchanged in shape;
+  // the payload is now passed as a plain object instead of a stringified
+  // event_data_complex -- the logger stringifies it into event_data.
+  self.log_level_begin = function(event_data) {
+    var scene = scenes[4];
+    scene.mySlog.logEvent(scene.CycleEvents.BEGIN.id, scene.CycleEvents.BEGIN.name, event_data);
   }
 
 };
