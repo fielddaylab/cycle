@@ -113,8 +113,9 @@ var GamePlayScene = function(game, stage)
 
   // OGD 1.0: the hand-rolled `slog` was replaced by the opengamedata-log-js
   // package (bundled into src/utils/ogdlog.bundle.js). window.makeOGDLogger
-  // constructs OGDLogger(appId, appVersion, logVersion) and applies the OGD 1.0
-  // endpoint + schema version explicitly -- see src/utils/ogdlog.entry.js.
+  // constructs OGDLogger(appId, appVersion, logVersion); the endpoint and schema
+  // version are the module's shipped defaults (David's ruling 2026-12-15: games
+  // inherit from the module, the package is updated later).
   // gameTypeString is passed STRAIGHT THROUGH: hard-coding a slug here would
   // file all three games' events under one app id and corrupt the data.
   self.mySlog = makeOGDLogger(gameTypeString, "1", "1");
