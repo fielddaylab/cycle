@@ -156,6 +156,69 @@ for (const { variant, appId } of VARIANTS) {
     check(events.every(e => "session_sequence_index" in e), "session_sequence_index present");
     check(JSON.parse(events[0].event_data).gameType === variant,
         "BEGIN still carries its own gameType payload field (" + variant + ")");
+
+    // --- OGD 1.0 enrichment -------------------------------------------------
+    const stateOf = (e) => typeof e.game_state === "string" ? JSON.parse(e.game_state) : (e.game_state || {});
+
+    check(events.every(e => "game_state" in e), "every event carries game_state");
+    check(events.every(e => {
+        const s = stateOf(e);
+        return typeof s.t === "number" && typeof s.p1 === "number" && typeof s.p2 === "number";
+    }), "game_state is exactly the three scalars {t, p1, p2}");
+    check(events.every(e => Object.keys(stateOf(e)).length === 3),
+        "game_state carries no extra fields (bloat guard)");
+
+    // Cycle is turn-based with no level concept, so it deliberately sets NO
+    // game_segment -- the turn lives in game_state instead.
+    check(events.every(e => !("game_segment" in e)),
+        "no game_segment (Cycle has no level concept; the turn is in game_state)");
+
+    // game_state describes the instant BEFORE the event.
+    check(stateOf(events[0]).t === 0 && stateOf(events[0]).p1 === 0,
+        "game_state on BEGIN is the pre-event state (turn 0, no score)");
+    // The CARD_PLAY above is the first of the match, so its pre-event state is
+    // still turn 0; COMPLETE, which follows it, must then see turn 1 and the
+    // 3 points that card scored.
+    const playIdx = events.findIndex(e => e.event_name === "CARD_PLAY");
+    check(stateOf(events[playIdx]).t === 0,
+        "game_state.t on the first CARD_PLAY is still 0 (pre-event)");
+    check(stateOf(events[playIdx + 1]).t === 1 && stateOf(events[playIdx + 1]).p1 === 3,
+        "game_state after CARD_PLAY advances the turn and applies p1_scoreChange");
+
+    // player_history rides as a once-per-POST session form field. Cycle has no
+    // player_id URL param; setUserId(null, data) still emits the field.
+    check(params.get("player_history") !== null,
+        "player_history is sent as a session form field even with no player_id");
+    check(params.get("player_id") === null,
+        "no player_id is sent (Cycle has no player_id URL param)");
+    const hist = JSON.parse(params.get("player_history"));
+    check(typeof hist.g === "number" && typeof hist.w === "number" &&
+        Object.keys(hist).length === 2,
+        "player_history is exactly the two counters {g, w}");
+
+    // game_configuration was dropped in plan iteration 2 to pass the 20% gate
+    // (it measured +13.18%, riding every POST on Cycle's small events), then
+    // RESTORED on 2026-12-16 when David relaxed the gate for this field by name.
+    check(params.get("game_configuration") !== null,
+        "game_configuration is sent as a session form field");
+    const cfg = JSON.parse(params.get("game_configuration"));
+    check(cfg.nt === 20 && cfg.gt === variant && cfg.mp === 1 &&
+        Object.keys(cfg).length === 3,
+        "game_configuration is exactly {nt, gt, mp} from the BEGIN payload (" + variant + ")");
+    const beginData = JSON.parse(events[0].event_data);
+    check(beginData.numTurns === 20 && beginData.multiplayerMode === true,
+        "the configuration is ALSO still on BEGIN's event_data (so this is a join saved, not new data)");
+
+    // The README documents an event_id per event; assert the codes match.
+    const README_IDS = {
+        BEGIN: 3100, COMPLETE: 3101, CARD_PLAY: 4101,
+        PREVIEW_HOVER: 4106, PREVIEW_CLICK: 4204,
+    };
+    check(Object.entries(README_IDS).every(([n, id]) => CycleEvents[n] && CycleEvents[n].id === id),
+        "every event_id matches the code documented in README.md");
+    check(events.every(e => README_IDS[e.event_name] === e.event_id),
+        "the event_ids on the wire match the README table");
+    // ------------------------------------------------------------------------
 }
 
 console.log("");
