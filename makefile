@@ -36,7 +36,7 @@ EXCLUDES := --exclude=./.git --exclude=./.github --exclude=./.gitignore --exclud
 	--exclude=./package.json --exclude=./package-lock.json
 
 .PHONY: build build-carbon build-nitrogen build-water clean run server bundle test \
-	config-carbon config-nitrogen config-water
+	config-carbon config-nitrogen config-water bytes
 
 node_modules:
 	npm ci
@@ -48,6 +48,12 @@ bundle: node_modules
 
 # Checks the bundled logger produces the expected OGD 1.0 request for all three
 # variants, including that each sends its own app id. No network.
+# Measures the OGD 1.0 enrichment cost in real captured POST bytes, baseline
+# (OGD1.0 branch head) vs enriched (working tree), on the CARBON variant -- all
+# three variants log identical shapes. Exits non-zero over the 20% gate.
+bytes: bundle config-carbon
+	node test/ogdbytes.js
+
 test: bundle
 	node test/ogdlog.smoke.js
 
