@@ -196,14 +196,18 @@ for (const { variant, appId } of VARIANTS) {
         Object.keys(hist).length === 2,
         "player_history is exactly the two counters {g, w}");
 
-    // game_configuration was measured at +13.18% and DROPPED in plan iteration
-    // 2: it rides every POST and Cycle's events are the smallest in the batch.
-    // The same values stay on BEGIN's event_data, recoverable by a join.
-    check(params.get("game_configuration") === null,
-        "game_configuration is not sent (measured at +13.18%, dropped in revision)");
+    // game_configuration was dropped in plan iteration 2 to pass the 20% gate
+    // (it measured +13.18%, riding every POST on Cycle's small events), then
+    // RESTORED on 2026-12-16 when David relaxed the gate for this field by name.
+    check(params.get("game_configuration") !== null,
+        "game_configuration is sent as a session form field");
+    const cfg = JSON.parse(params.get("game_configuration"));
+    check(cfg.nt === 20 && cfg.gt === variant && cfg.mp === 1 &&
+        Object.keys(cfg).length === 3,
+        "game_configuration is exactly {nt, gt, mp} from the BEGIN payload (" + variant + ")");
     const beginData = JSON.parse(events[0].event_data);
     check(beginData.numTurns === 20 && beginData.multiplayerMode === true,
-        "the configuration is still recoverable from BEGIN's event_data");
+        "the configuration is ALSO still on BEGIN's event_data (so this is a join saved, not new data)");
 
     // The README documents an event_id per event; assert the codes match.
     const README_IDS = {

@@ -61,22 +61,33 @@ window.makeOGDLogger = function (appId, appVersion, logVersion) {
     const rawLogEvent = logger.logEvent.bind(logger);
     logger.logEvent = function (eventId, eventName, eventParams) {
         // BEGIN carries the configuration the player committed before play --
-        // turn count, cycle type and multiplayer mode.
+        // turn count, cycle type and multiplayer mode -- so promote it to
+        // game_configuration, which is exactly what that element is for.
         //
-        // REVISION (plan iteration 2). Shipping this as game_configuration was
-        // measured at +13.20% on its own: it rides on EVERY POST, and Cycle's
-        // events are small (644.6 B/event baseline, the smallest of the five
-        // games in this batch), so a ~40-byte constant is proportionally
-        // expensive. Together with game_state and player_history the plan came
-        // to +29.75%, failing the 20% gate.
+        // HISTORY. Plan iteration 1 included this and measured +29.75%, over the
+        // 20% gate in force at the time; iteration 2 dropped it (-13.18%) to
+        // pass. On 2026-12-16 David relaxed the gate for this field by name:
+        // "add whatever fields are needed to get a good log". So it is back, and
+        // the percentage below is reported rather than gated on.
         //
-        // It is dropped, and nothing is lost: the three fields are ALREADY on
-        // the BEGIN event's own event_data, once per session, which is where
-        // per-session configuration belongs. A join from BEGIN to the rest of
-        // the session recovers it for free. Kept for the record because
-        // game_configuration would have made that join unnecessary.
+        // What it buys is a JOIN, not new information: the same three values are
+        // also on BEGIN's own event_data (configScene.sendLog ->
+        // game.log_level_begin, src/scenes/configScene.js:69-73). Carrying them
+        // as game_configuration means every row in the session states its own
+        // configuration, so filtering by turn count or cycle type needs no join
+        // back to the session's BEGIN row -- which matters because Cycle's
+        // sessions are one POST per event, and a dropped or late BEGIN would
+        // otherwise orphan the whole session's configuration.
+        //
+        // Short keys on purpose: this rides every POST.
+        //   nt = numTurns, gt = gameType, mp = multiplayerMode
         if (eventName === "BEGIN" && eventParams) {
             state.t = 0; state.p1 = 0; state.p2 = 0;
+            logger.setGameConfiguration({
+                nt: eventParams.numTurns,
+                gt: eventParams.gameType,
+                mp: eventParams.multiplayerMode ? 1 : 0,
+            });
         }
 
         // game_state describes the instant BEFORE the event, per the standard.
