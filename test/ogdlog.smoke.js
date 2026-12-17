@@ -106,7 +106,7 @@ let perVariantUrls = [];
 for (const { variant, appId } of VARIANTS) {
     console.log("\n--- " + variant + " (" + appId + ")");
     const { sandbox, sent } = loadBundle();
-    const { CycleEvents, makeOGDLogger } = sandbox;
+    const { CycleEvents, makeOGDLogger, OGDEvents } = sandbox;
 
     // exactly how src/scenes/gameplayScene.js constructs it: the app id is the
     // runtime `gameTypeString`, never a hard-coded slug
@@ -151,16 +151,100 @@ for (const { variant, appId } of VARIANTS) {
     check(JSON.stringify(events.map(e => e.event_name)) ===
           JSON.stringify(["BEGIN", "PREVIEW_HOVER", "PREVIEW_CLICK", "CARD_PLAY", "COMPLETE"]),
           "event names unchanged from the simplelog era");
-    check(events.every(e => typeof e.event_id === "number"), "every event carries a numeric event_id");
     check(events.every(e => "event_data" in e), "every event carries event_data (log.php rejects v1.0 events without it)");
     check(events.every(e => "session_sequence_index" in e), "session_sequence_index present");
-    check(JSON.parse(events[0].event_data).gameType === variant,
-        "BEGIN still carries its own gameType payload field (" + variant + ")");
+
+    // --- each event's ACTUAL code, paired by position AND name -------------
+    // `typeof event_id === "number"` only catches an undefined OGDEvents path.
+    // Both this test and src/utils/ogdlog.entry.js read the SAME CycleEvents
+    // map, so a wrong-but-valid mapping would satisfy a type check in both
+    // places and ship silently. Naming the expected enum path per event breaks
+    // that agreement. The name is asserted alongside the code so a reordering
+    // fails loudly instead of quietly checking the wrong row. Note PREVIEW_HOVER
+    // and PREVIEW_CLICK are deliberately DIFFERENT verbs (PreviewPlacement vs
+    // InspectObject) and are easy to transpose -- which is exactly why each is
+    // pinned to its own path here.
+    const EXPECTED_EVENTS = [
+        ["BEGIN",         OGDEvents.Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel],
+        ["PREVIEW_HOVER", OGDEvents.PlayerAction.PuzzleConstructedResponse.PreviewPlacement],
+        ["PREVIEW_CLICK", OGDEvents.PlayerAction.PointAndClick.InspectObject],
+        ["CARD_PLAY",     OGDEvents.PlayerAction.PuzzleConstructedResponse.PlaceObjectValid],
+        ["COMPLETE",      OGDEvents.Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel],
+    ];
+    check(events.length === EXPECTED_EVENTS.length,
+          "the batch holds exactly the " + EXPECTED_EVENTS.length + " events asserted below");
+    EXPECTED_EVENTS.forEach(([name, id], i) => {
+        const e = events[i] || {};
+        check(e.event_name === name && e.event_id === id,
+              "events[" + i + "] is " + name + " carrying event_id " + id +
+              " (got " + e.event_name + "/" + e.event_id + ")");
+    });
+
+    // --- payload VALUES, not just presence ---------------------------------
+    // The package serialises event_data to a JSON string on the wire, so parse
+    // it back. These assert the exact values this test passed in: presence
+    // alone would pass even if the adapter dropped or rewrote the payload.
+    //
+    // Cycle is turn-based and has NO level concept, so it calls no
+    // setGameSegment() and there is deliberately no game_segment to assert --
+    // unlike the levelled games. That absence is asserted explicitly below so
+    // the difference is visible rather than looking like a missing check.
+    const dataOf = (e) => typeof e.event_data === "string" ? JSON.parse(e.event_data) : (e.event_data || {});
+
+    check(events.every(e => !("game_segment" in e)),
+          "no game_segment: Cycle is turn-based with no level, so it sets none");
+
+    const begin = dataOf(events[0]);
+    check(begin.numTurns === 20 && begin.gameType === variant && begin.multiplayerMode === true,
+          "BEGIN event_data round-trips numTurns=20, gameType=" + variant + ", multiplayerMode=true");
+
+    const hover = dataOf(events[1]);
+    check(hover.cardPreviewed === "card_3" && hover.numCardsPreviewed === 1 &&
+          hover.timePreviewed === 1.2 && hover.arrowsShown === true,
+          "PREVIEW_HOVER event_data round-trips cardPreviewed=card_3, timePreviewed=1.2");
+
+    const clickPrev = dataOf(events[2]);
+    check(clickPrev.numCardsClickPreviewed === 1 && clickPrev.timePreviewed === 2.4,
+          "PREVIEW_CLICK event_data round-trips numCardsClickPreviewed=1, timePreviewed=2.4");
+
+    const play = dataOf(events[3]);
+    check(play.playerNum === 1 && play.isHuman === true && play.fromTile === "t1" &&
+          play.toTile === "t2" && play.goalTile === "t9" && play.colorMoved === "red" &&
+          play.numPiecesMoved === 2 && play.p1_scoreChange === 3 && play.p2_scoreChange === 0,
+          "CARD_PLAY event_data round-trips the full move: t1->t2, red, 2 pieces, +3/+0");
+
+    const done = dataOf(events[4]);
+    check(done.endScores.red === 12 && done.endScores.blue === 9 &&
+          done.gameWinner === "red" && done.numGamesPlayed === 1,
+          "COMPLETE event_data round-trips endScores {red:12, blue:9} and gameWinner=red");
 }
 
 console.log("");
 check(new Set(perVariantUrls).size === 3,
     "the three variants log under three DISTINCT app ids: " + perVariantUrls.join(", "));
+
+// --- literal pins: catch a silent upstream RENUMBERING ---------------------
+// Every per-event assertion above is expressed in enum paths, so it follows the
+// package wherever it goes -- if opengamedata-log-js renumbered
+// StartSegmentLevel, the game and this test would move together and nothing
+// would fail, while every already-collected row in the database kept the old
+// code. These literals are the only check that can see that happen. There is no
+// documented code table in this repo's README.md to assert against, so the
+// literal lives here with the enum it must equal named beside it.
+// Verified against opengamedata-log-js 3.0.0-rc1 (package.json dependency).
+{
+    const { OGDEvents } = loadBundle().sandbox;
+    check(OGDEvents.Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel === 3100,
+          "package code pin: Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel === 3100");
+    check(OGDEvents.Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel === 3101,
+          "package code pin: Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel === 3101");
+    check(OGDEvents.PlayerAction.PuzzleConstructedResponse.PlaceObjectValid === 4101,
+          "package code pin: PlayerAction.PuzzleConstructedResponse.PlaceObjectValid === 4101");
+    check(OGDEvents.PlayerAction.PuzzleConstructedResponse.PreviewPlacement === 4106,
+          "package code pin: PlayerAction.PuzzleConstructedResponse.PreviewPlacement === 4106");
+    check(OGDEvents.PlayerAction.PointAndClick.InspectObject === 4204,
+          "package code pin: PlayerAction.PointAndClick.InspectObject === 4204");
+}
 
 // The wire schema_version must equal the module default too, since the game
 // configures nothing. (Historical note: LogUtils.BuildOGDUrl() writes the
