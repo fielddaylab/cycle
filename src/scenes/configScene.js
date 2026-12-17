@@ -63,17 +63,14 @@ var ConfigScene = function(game, stage)
   var net_check_img;
 
   self.sendLog = function (turns, type, mode) {
-    var log_data =
-    {
-      event:"BEGIN",
-      event_data_complex:{
-        numTurns:turns,
-        gameType:type,
-        multiplayerMode:mode
-      }
-    };
-    game.log_level_begin(log_data);
-    //console.log(log_data);
+    // OGD 1.0: the event name and id now live in CycleEvents (applied by
+    // game.log_level_begin); this passes the payload only. Field names are
+    // unchanged from the simplelog era.
+    game.log_level_begin({
+      numTurns:turns,
+      gameType:type,
+      multiplayerMode:mode
+    });
   }
 
   self.ready = function()
